@@ -178,19 +178,30 @@ plugin_manager({ action: "install_bundle",
                  target: "dsh-plugin-bmad-sprint-board" })
 ```
 
-### Peer dependency
+### Compatibility
 
-The manifest declares one peer, and the range is not the obvious one:
+The manifest declares the DSH versions it works with, in two places that must
+agree:
 
 ```json
-"peerDependencies": { "@deepseek-ai/dsh": "^0.2.0-0" }
+"engines":          { "dsh": ">=0.2.0-0 <0.4.0-0" },
+"peerDependencies": { "@deepseek-ai/dsh": ">=0.2.0-0 <0.4.0-0" }
 ```
 
-A plain `^0.2.0` is **rejected**. The compatibility check compares the range
-against the running version with prereleases included, and against a runtime such
-as `0.2.0-rc.2` a bare `^0.2.0` does not match — so the install is refused before
-pnpm runs. `^0.2.0-0` resolves to `>=0.2.0-0 <0.3.0-0`: prereleases of 0.2.0,
-every later 0.2.x, and nothing beyond.
+The lower bound is inclusive of prereleases, and that matters: a bare `^0.2.0`
+does not match a runtime like `0.2.0-rc.2`, so the install is refused before pnpm
+runs. A bare `^0.3.0` fails the same way against `0.3.0-rc.1`.
+
+The range is deliberately wide rather than pinned to the newest runtime. The
+plugin was written and verified against 0.2.0-rc.2, no 0.3 upgrade guide reaches
+a surface it uses, and it runs on 0.3.0-rc.1 — so claiming both is accurate, and
+it keeps anyone still on 0.2 working. It refuses 0.1.x and 0.4.0 and later, which
+is the point of a range rather than a pin.
+
+DSH checks this at startup. A bundle whose requirements reject the running
+version is skipped with `dsh: skipping profile bundle "<name>": ... incompatible`,
+and the tab never appears — so keeping the range honest is what makes the plugin
+load at all.
 
 ### Category
 
