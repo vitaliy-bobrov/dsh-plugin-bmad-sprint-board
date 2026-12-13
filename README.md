@@ -45,7 +45,7 @@ GAPS (2)
 | **Requirements** | Every requirement the initiative declares: its state, and what claims to deliver it |
 | **Epic** | One section per epic: its status, its tickets, and its progress |
 | **Tickets** | Every ticket in the initiative, grouped by state, across all epics |
-| **Initiatives** | Every initiative with its status and counts, marking the active one |
+| **Initiatives** | Every initiative with its status and counts, marking the active one and the program it belongs to |
 
 Selecting an initiative in **Initiatives** loads it into the other four. The
 selection is local: nothing is written back, so looking at another initiative
@@ -136,6 +136,21 @@ the state the line exists to prevent.
 `hitl` appears **only while the ticket is unsettled**. A finished ticket whose
 human step was performed still carries the flag, and nagging about work already
 done is how a board stops being believed.
+
+### Containers
+
+Stable v7 nests three container types: a **program** holds initiatives, an
+initiative holds epics, an epic holds stories. A program's children live under
+`program-<slug>/tickets/initiative-<slug>/`, which is a different folder from a
+top-level initiative and the reason a scanner that lists only `initiative-*` at
+the output root reports fewer initiatives than exist.
+
+The board reads both, flattens a program's children into the ordinary
+initiative list, and labels each one with its program — so nothing is invisible
+for living one folder deeper than the rest.
+
+A container's status is absent until its first child starts. Declared, it is
+believed; silent, it is read from its children.
 
 ### How it reads a v7 project
 

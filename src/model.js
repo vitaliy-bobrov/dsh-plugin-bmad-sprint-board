@@ -131,6 +131,21 @@ export function readInitiativeTicket(text) {
 }
 
 /**
+ * Read a program's own file.
+ *
+ * A program is a container like an initiative: `type: program`, a title, and a
+ * status that is absent until its first child starts.
+ *
+ * @param {string|null} text - the contents of `program-<slug>.md`, or null.
+ * @returns {{title: string|null, status: string|null}} what the file declares.
+ */
+export function readProgramTicket(text) {
+  if (typeof text !== 'string') return { title: null, status: null }
+  const { data } = readFrontmatter(text)
+  return { title: stringOf(data, 'title'), status: stringOf(data, 'status') }
+}
+
+/**
  * Read an epic ticket's own file.
  *
  * @param {string|null} text - the contents of `epic-<slug>.md`, or null when absent.

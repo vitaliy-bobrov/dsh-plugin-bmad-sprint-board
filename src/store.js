@@ -69,6 +69,31 @@ export function readEpicIndex(text) {
 }
 
 /**
+ * Read a program's child initiative index.
+ *
+ * A program keeps its children in its own `tickets/` folder, one
+ * `tickets/initiative-<slug>/` each, listed here in build order. The table is
+ * named `initiative`, which is what `tickets.py` accepts and what it rejects
+ * epics and entries as.
+ *
+ * @param {string|null} text - the contents of `program-<slug>/tickets/tickets.toml`.
+ * @returns {Array<{id: *, slug: string, title: string, after: string[]}>} the children, in file order.
+ */
+export function readInitiativeIndex(text) {
+  if (typeof text !== 'string') return []
+  const doc = parseToml(text)
+  const rows = Array.isArray(doc.initiative) ? doc.initiative : []
+  return rows
+    .filter((row) => typeof row.slug === 'string' && row.slug !== '')
+    .map((row) => ({
+      id: row.id ?? null,
+      slug: row.slug,
+      title: typeof row.title === 'string' ? row.title : '',
+      after: Array.isArray(row.after) ? row.after.map(String) : [],
+    }))
+}
+
+/**
  * Read the story index inside one epic folder.
  *
  * @param {string|null} text - the contents of `tickets/epic-<slug>/tickets/tickets.toml`.

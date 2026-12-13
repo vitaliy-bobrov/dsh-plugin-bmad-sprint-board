@@ -150,3 +150,46 @@ test('mapLimit keeps input order and never exceeds the limit', async () => {
 test('mapLimit on an empty list resolves to an empty list', async () => {
   assert.deepEqual(await mapLimit([], 8, async () => 1), [])
 })
+
+/** A program holding one initiative, which holds one epic with one ticket. */
+const PROGRAM = {
+  '_bmad/config.toml': '[core]\noutput_folder = "{project-root}/_bmad-output"\n',
+  '_bmad-output/program-alpha/program-alpha.md':
+    "---\ntype: program\ntitle: 'Alpha'\\nstatus: 'in-progress'\n---\n",
+  '_bmad-output/program-alpha/tickets/tickets.toml':
+    '[[initiative]]\nid = 1\nslug = "initiative-one"\ntitle = "One"\n',
+  '_bmad-output/program-alpha/tickets/initiative-one/initiative-one.md':
+    "---\ntype: initiative\ntitle: 'One'\nstatus: 'in-progress'\n---\n",
+  '_bmad-output/program-alpha/tickets/initiative-one/tickets/tickets.toml':
+    '[[epic]]\nid = 1\nslug = "epic-a"\ntitle = "Epic A"\n',
+  '_bmad-output/program-alpha/tickets/initiative-one/tickets/epic-a/epic-a.md':
+    "---\ntype: epic\ntitle: 'Epic A'\nparent: one\nstatus: 'in-progress'\n---\n",
+  '_bmad-output/program-alpha/tickets/initiative-one/tickets/epic-a/tickets/tickets.toml':
+    '[[entry]]\nid = "1"\ntype = "story"\ntitle = "Build it"\n',
+  '_bmad-output/program-alpha/tickets/initiative-one/tickets/epic-a/tickets/story-build-it.md':
+    "---\nid: 1\ntype: story\ntitle: 'Build it'\nstatus: 'in-progress'\n---\n",
+}
+
+test('a program is found, and its child initiative is not invisible', async () => {
+  // Stable v7 added a container above initiatives: `program-<slug>/` with its
+  // children under `tickets/initiative-<slug>/`. A scanner that lists only
+  // `initiative-*` at the output root shows fewer initiatives than exist.
+  const result = await scanProject(face(PROGRAM))
+  assert.equal(result.version, 'v7')
+  assert.equal(result.programs.length, 1)
+  assert.equal(result.programs[0].slug, 'alpha')
+  assert.equal(result.programs[0].status, 'in-progress')
+  // the child is flattened into the ordinary initiative list, and says where it lives
+  assert.equal(result.initiatives.length, 1)
+  assert.equal(result.initiatives[0].slug, 'one')
+  assert.equal(result.initiatives[0].program, 'alpha')
+  assert.equal(result.initiatives[0].counts.tickets, 1)
+})
+
+test('an initiative at the output root is still read, and belongs to no program', async () => {
+  const result = await scanProject(face({ ...V7, ...PROGRAM }))
+  assert.equal(result.initiatives.length, 2)
+  const loose = result.initiatives.find((i) => i.slug === 'x')
+  assert.equal(loose.program, undefined)
+  assert.equal(result.programs.length, 1)
+})

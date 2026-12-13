@@ -14,8 +14,8 @@
  */
 
 import { CONFIG_LAYERS, detectedVersion, resolveConfig } from './config.js'
-import { buildInitiative } from './model.js'
-import { readEpicIndex } from './store.js'
+import { buildInitiative, containerState, humanise, readProgramTicket } from './model.js'
+import { readEpicIndex, readInitiativeIndex } from './store.js'
 import { parseUxRun } from './ux.js'
 
 /** How many reads the scan keeps in flight; the same figure the shell used. */
@@ -23,6 +23,9 @@ export const READ_CONCURRENCY = 8
 
 /** The folder-name prefix every v7 initiative carries. */
 export const INITIATIVE_PREFIX = 'initiative-'
+
+/** The prefix every v7 program folder carries. */
+export const PROGRAM_PREFIX = 'program-'
 
 /**
  * Run `mapper` over `items` with at most `limit` in flight, preserving order.
@@ -147,8 +150,8 @@ async function readEpic(io, initiativeDir, row, signal, unreadable) {
  * @param {Array<object>} unreadable - the list failures are appended to.
  * @returns {Promise<object>} the initiative model.
  */
-async function readInitiative(io, outputFolder, name, signal, unreadable) {
-  const dir = join(outputFolder, name)
+async function readInitiative(io, parentDir, name, signal, unreadable) {
+  const dir = join(parentDir, name)
   const slug = name.slice(INITIATIVE_PREFIX.length)
   const before = unreadable.length
 
@@ -179,6 +182,52 @@ async function readInitiative(io, outputFolder, name, signal, unreadable) {
     epics,
     unreadable: unreadable.length - before,
   })
+}
+
+/**
+ * Read one program and the initiatives under it.
+ *
+ * A program holds bounded initiatives rather than epics or tickets, and its
+ * children live under `tickets/initiative-<slug>/`. They are read with the same
+ * loader as a top-level initiative -- a program changes where an initiative
+ * lives, not what one is.
+ *
+ * @param {object} io - the workspace face.
+ * @param {string} outputFolder - the resolved output folder.
+ * @param {string} name - the folder name, `program-<slug>`.
+ * @param {AbortSignal|undefined} signal - cancellation.
+ * @param {Array<object>} unreadable - the list failures are appended to.
+ * @returns {Promise<{program: object, initiatives: Array<object>}>} the program and its children.
+ */
+async function readProgram(io, outputFolder, name, signal, unreadable) {
+  const dir = join(outputFolder, name)
+  const slug = name.slice(PROGRAM_PREFIX.length)
+  const before = unreadable.length
+
+  const [ticket, indexText] = await Promise.all([
+    tryRead(io, join(dir, `${name}.md`), signal),
+    tryRead(io, join(join(dir, 'tickets'), 'tickets.toml'), signal),
+  ])
+
+  const rows = readInitiativeIndex(indexText)
+  // The index stores the child's *folder name* as `slug` -- `initiative-one`, not
+  // `one` -- so it is the directory name as written, not a stem to prefix.
+  const children = await mapLimit(rows, READ_CONCURRENCY, (row) =>
+    readInitiative(io, join(dir, 'tickets'), row.slug, signal, unreadable))
+
+  const header = readProgramTicket(ticket)
+  return {
+    program: {
+      slug,
+      dir,
+      title: header.title ?? humanise(slug),
+      status: containerState(header.status, children.map((child) => child.status)),
+      rawStatus: header.status,
+      initiatives: children.map((child) => child.slug),
+      unreadable: unreadable.length - before,
+    },
+    initiatives: children,
+  }
 }
 
 /**
@@ -214,9 +263,24 @@ export async function scanProject(io, signal) {
     .filter((entry) => entry.type === 'directory' && entry.name.startsWith(INITIATIVE_PREFIX))
     .map((entry) => entry.name)
     .sort()
+  // A program is a container above initiatives. Its children are read as
+  // initiatives and flattened in, so no work is invisible for living one folder
+  // deeper than the others.
+  const programNames = listing
+    .filter((entry) => entry.type === 'directory' && entry.name.startsWith(PROGRAM_PREFIX))
+    .map((entry) => entry.name)
+    .sort()
 
-  const initiatives = await mapLimit(names, READ_CONCURRENCY, (name) =>
-    readInitiative(io, config.outputFolder, name, signal, unreadable))
+  const [initiatives, programs] = await Promise.all([
+    mapLimit(names, READ_CONCURRENCY, (name) =>
+      readInitiative(io, config.outputFolder, name, signal, unreadable)),
+    mapLimit(programNames, READ_CONCURRENCY, (name) =>
+      readProgram(io, config.outputFolder, name, signal, unreadable)),
+  ])
+
+  for (const { program, initiatives: children } of programs) {
+    for (const child of children) child.program = program.slug
+  }
 
   return {
     version: detectedVersion({
@@ -225,7 +289,8 @@ export async function scanProject(io, signal) {
       initiatives: initiatives.length,
     }),
     config,
-    initiatives,
+    initiatives: [...initiatives, ...programs.flatMap((entry) => entry.initiatives)],
+    programs: programs.map((entry) => entry.program),
     unreadable,
   }
 }

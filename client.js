@@ -628,6 +628,31 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Read a program's child initiative index.
+     *
+     * A program keeps its children in its own `tickets/` folder, one
+     * `tickets/initiative-<slug>/` each, listed here in build order. The table is
+     * named `initiative`, which is what `tickets.py` accepts and what it rejects
+     * epics and entries as.
+     *
+     * @param {string|null} text - the contents of `program-<slug>/tickets/tickets.toml`.
+     * @returns {Array<{id: *, slug: string, title: string, after: string[]}>} the children, in file order.
+     */
+    function readInitiativeIndex(text) {
+      if (typeof text !== 'string') return []
+      const doc = parseToml(text)
+      const rows = Array.isArray(doc.initiative) ? doc.initiative : []
+      return rows
+        .filter((row) => typeof row.slug === 'string' && row.slug !== '')
+        .map((row) => ({
+          id: row.id ?? null,
+          slug: row.slug,
+          title: typeof row.title === 'string' ? row.title : '',
+          after: Array.isArray(row.after) ? row.after.map(String) : [],
+        }))
+    }
+
+    /**
      * Read the story index inside one epic folder.
      *
      * @param {string|null} text - the contents of `tickets/epic-<slug>/tickets/tickets.toml`.
@@ -1244,6 +1269,21 @@ window.__ModuleLoader__.load({
         status: stringOf(data, 'status'),
         type: stringOf(data, 'type'),
       }
+    }
+
+    /**
+     * Read a program's own file.
+     *
+     * A program is a container like an initiative: `type: program`, a title, and a
+     * status that is absent until its first child starts.
+     *
+     * @param {string|null} text - the contents of `program-<slug>.md`, or null.
+     * @returns {{title: string|null, status: string|null}} what the file declares.
+     */
+    function readProgramTicket(text) {
+      if (typeof text !== 'string') return { title: null, status: null }
+      const { data } = readFrontmatter(text)
+      return { title: stringOf(data, 'title'), status: stringOf(data, 'status') }
     }
 
     /**
@@ -1958,6 +1998,9 @@ window.__ModuleLoader__.load({
     /** The folder-name prefix every v7 initiative carries. */
     const INITIATIVE_PREFIX = 'initiative-'
 
+    /** The prefix every v7 program folder carries. */
+    const PROGRAM_PREFIX = 'program-'
+
     /**
      * Run `mapper` over `items` with at most `limit` in flight, preserving order.
      *
@@ -2081,8 +2124,8 @@ window.__ModuleLoader__.load({
      * @param {Array<object>} unreadable - the list failures are appended to.
      * @returns {Promise<object>} the initiative model.
      */
-    async function readInitiative(io, outputFolder, name, signal, unreadable) {
-      const dir = join(outputFolder, name)
+    async function readInitiative(io, parentDir, name, signal, unreadable) {
+      const dir = join(parentDir, name)
       const slug = name.slice(INITIATIVE_PREFIX.length)
       const before = unreadable.length
 
@@ -2113,6 +2156,52 @@ window.__ModuleLoader__.load({
         epics,
         unreadable: unreadable.length - before,
       })
+    }
+
+    /**
+     * Read one program and the initiatives under it.
+     *
+     * A program holds bounded initiatives rather than epics or tickets, and its
+     * children live under `tickets/initiative-<slug>/`. They are read with the same
+     * loader as a top-level initiative -- a program changes where an initiative
+     * lives, not what one is.
+     *
+     * @param {object} io - the workspace face.
+     * @param {string} outputFolder - the resolved output folder.
+     * @param {string} name - the folder name, `program-<slug>`.
+     * @param {AbortSignal|undefined} signal - cancellation.
+     * @param {Array<object>} unreadable - the list failures are appended to.
+     * @returns {Promise<{program: object, initiatives: Array<object>}>} the program and its children.
+     */
+    async function readProgram(io, outputFolder, name, signal, unreadable) {
+      const dir = join(outputFolder, name)
+      const slug = name.slice(PROGRAM_PREFIX.length)
+      const before = unreadable.length
+
+      const [ticket, indexText] = await Promise.all([
+        tryRead(io, join(dir, `${name}.md`), signal),
+        tryRead(io, join(join(dir, 'tickets'), 'tickets.toml'), signal),
+      ])
+
+      const rows = readInitiativeIndex(indexText)
+      // The index stores the child's *folder name* as `slug` -- `initiative-one`, not
+      // `one` -- so it is the directory name as written, not a stem to prefix.
+      const children = await mapLimit(rows, READ_CONCURRENCY, (row) =>
+        readInitiative(io, join(dir, 'tickets'), row.slug, signal, unreadable))
+
+      const header = readProgramTicket(ticket)
+      return {
+        program: {
+          slug,
+          dir,
+          title: header.title ?? humanise(slug),
+          status: containerState(header.status, children.map((child) => child.status)),
+          rawStatus: header.status,
+          initiatives: children.map((child) => child.slug),
+          unreadable: unreadable.length - before,
+        },
+        initiatives: children,
+      }
     }
 
     /**
@@ -2148,9 +2237,24 @@ window.__ModuleLoader__.load({
         .filter((entry) => entry.type === 'directory' && entry.name.startsWith(INITIATIVE_PREFIX))
         .map((entry) => entry.name)
         .sort()
+      // A program is a container above initiatives. Its children are read as
+      // initiatives and flattened in, so no work is invisible for living one folder
+      // deeper than the others.
+      const programNames = listing
+        .filter((entry) => entry.type === 'directory' && entry.name.startsWith(PROGRAM_PREFIX))
+        .map((entry) => entry.name)
+        .sort()
 
-      const initiatives = await mapLimit(names, READ_CONCURRENCY, (name) =>
-        readInitiative(io, config.outputFolder, name, signal, unreadable))
+      const [initiatives, programs] = await Promise.all([
+        mapLimit(names, READ_CONCURRENCY, (name) =>
+          readInitiative(io, config.outputFolder, name, signal, unreadable)),
+        mapLimit(programNames, READ_CONCURRENCY, (name) =>
+          readProgram(io, config.outputFolder, name, signal, unreadable)),
+      ])
+
+      for (const { program, initiatives: children } of programs) {
+        for (const child of children) child.program = program.slug
+      }
 
       return {
         version: detectedVersion({
@@ -2159,7 +2263,8 @@ window.__ModuleLoader__.load({
           initiatives: initiatives.length,
         }),
         config,
-        initiatives,
+        initiatives: [...initiatives, ...programs.flatMap((entry) => entry.initiatives)],
+        programs: programs.map((entry) => entry.program),
         unreadable,
       }
     }
@@ -3698,6 +3803,9 @@ line-height:16px;font-weight:700;white-space:nowrap;animation:bmad-sb-tip-in 140
           // inside it has not started. Both facts are on the card, because
           // silently preferring either one hides the disagreement.
           note: [
+            // An initiative under a program says which one, so a reader
+            // can place it without opening the folder.
+            initiative.program === undefined ? '' : t('inProgram', { program: initiative.program }),
             counts,
             initiative.counts.epics === 0 ? t('initiativeEmpty') : '',
             initiative.unreadable > 0
@@ -3944,6 +4052,7 @@ line-height:16px;font-weight:700;white-space:nowrap;animation:bmad-sb-tip-in 140
       'pickUpDeferred': 'Ask agent to pick this up',
       'deferredPrompt': 'Pick up this deferred item from {source}: {item}',
       'initiativeEmpty': 'nothing sliced into epics yet',
+      'inProgram': 'in {program}',
       'gapsLabel': 'Gaps',
       'viewRequirements': 'Requirements',
       'noRequirements': 'This initiative declares no requirements.',
@@ -4034,6 +4143,7 @@ line-height:16px;font-weight:700;white-space:nowrap;animation:bmad-sb-tip-in 140
       'pickUpDeferred': '\u8ba9\u667a\u80fd\u4f53\u63a5\u624b\u6b64\u9879',
       'deferredPrompt': '\u63a5\u624b\u6765\u81ea {source} \u7684\u5ef6\u671f\u9879\uff1a{item}',
             'initiativeEmpty': '\u5c1a\u672a\u5207\u5206\u4e3a\u4efb\u52a1\u5305',
+      'inProgram': '\u5c5e\u4e8e {program}',
       'gapsLabel': '\u5dee\u8ddd',
       'viewRequirements': '\u9700\u6c42',
       'noRequirements': '\u6b64\u5021\u8bae\u672a\u58f0\u660e\u4efb\u4f55\u9700\u6c42\u3002',

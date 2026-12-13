@@ -1532,6 +1532,9 @@ line-height:16px;font-weight:700;white-space:nowrap;animation:bmad-sb-tip-in 140
           // inside it has not started. Both facts are on the card, because
           // silently preferring either one hides the disagreement.
           note: [
+            // An initiative under a program says which one, so a reader
+            // can place it without opening the folder.
+            initiative.program === undefined ? '' : t('inProgram', { program: initiative.program }),
             counts,
             initiative.counts.epics === 0 ? t('initiativeEmpty') : '',
             initiative.unreadable > 0
@@ -1778,6 +1781,7 @@ line-height:16px;font-weight:700;white-space:nowrap;animation:bmad-sb-tip-in 140
       'pickUpDeferred': 'Ask agent to pick this up',
       'deferredPrompt': 'Pick up this deferred item from {source}: {item}',
       'initiativeEmpty': 'nothing sliced into epics yet',
+      'inProgram': 'in {program}',
       'gapsLabel': 'Gaps',
       'viewRequirements': 'Requirements',
       'noRequirements': 'This initiative declares no requirements.',
@@ -1868,6 +1872,7 @@ line-height:16px;font-weight:700;white-space:nowrap;animation:bmad-sb-tip-in 140
       'pickUpDeferred': '\u8ba9\u667a\u80fd\u4f53\u63a5\u624b\u6b64\u9879',
       'deferredPrompt': '\u63a5\u624b\u6765\u81ea {source} \u7684\u5ef6\u671f\u9879\uff1a{item}',
             'initiativeEmpty': '\u5c1a\u672a\u5207\u5206\u4e3a\u4efb\u52a1\u5305',
+      'inProgram': '\u5c5e\u4e8e {program}',
       'gapsLabel': '\u5dee\u8ddd',
       'viewRequirements': '\u9700\u6c42',
       'noRequirements': '\u6b64\u5021\u8bae\u672a\u58f0\u660e\u4efb\u4f55\u9700\u6c42\u3002',
