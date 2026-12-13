@@ -176,7 +176,10 @@ export function ticketStatus(plan, leaf) {
 export function buildInitiative({ slug, dir, ticket, deferred, ux, epics, unreadable = 0 }) {
   const own = readInitiativeTicket(ticket)
   const ledger = parseDeferred(deferred)
-  const requirements = parseRequirements(ticket)
+  // Stable v7 writes an initiative's requirements in its epics, each refined
+  // with its own; older initiatives still declare them at the top. Both are
+  // read, and an epic's own bullets are what its tickets' `covers` name.
+  const requirements = [...parseRequirements(ticket)]
   const built = epics.map((epic) => {
     const header = readEpicTicket(epic.ticket)
     const entries = readStoryIndex(epic.storyIndex)
@@ -291,6 +294,17 @@ export function buildInitiative({ slug, dir, ticket, deferred, ux, epics, unread
       total += 1
       if (ticket.status === 'unknown') unknown += 1
       byStatus.set(ticket.status, (byStatus.get(ticket.status) ?? 0) + 1)
+    }
+  }
+
+  // Every epic's requirements join the initiative's, deduplicated by id: an id is
+  // globally unique, and the same one declared twice is one requirement.
+  const seenRequirement = new Set(requirements.map((requirement) => requirement.id))
+  for (const epic of epics) {
+    for (const requirement of parseRequirements(epic.ticket ?? null)) {
+      if (seenRequirement.has(requirement.id)) continue
+      seenRequirement.add(requirement.id)
+      requirements.push({ ...requirement, epic: epic.slug })
     }
   }
 

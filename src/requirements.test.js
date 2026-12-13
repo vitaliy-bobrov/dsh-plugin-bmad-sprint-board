@@ -70,3 +70,24 @@ test('real workspace: the initiative declares requirements and covers them', { s
     assert.ok(req.text !== '', `${req.id} has text`)
   }
 })
+
+test('reads a requirement written on an epic, in the bold shape', () => {
+  // Stable v7 refines each epic with its own requirements, so this is where they
+  // live now: `- **E01-REQ-01 -- Title:** sentence`.
+  const reqs = parseRequirements(`## Requirements
+
+- **E01-REQ-01 — Shared module promotion:** The electronics library shall export.
+- **E01-REQ-02 — Import migration:** Existing callers shall import.
+`)
+  assert.deepEqual(reqs.map((r) => r.id), ['E01-REQ-01', 'E01-REQ-02'])
+  assert.equal(reqs[0].source, 'Shared module promotion')
+  assert.match(reqs[0].text, /electronics library shall export/)
+})
+
+test('an epic requirement and an initiative requirement are read by the same function', () => {
+  const epic = parseRequirements('## Requirements\n\n- **E01-REQ-01 — A name:** A sentence.\n')
+  const initiative = parseRequirements('## Requirements\n\n- R1 (brainstorm §1): A sentence.\n')
+  assert.equal(epic.length, 1)
+  assert.equal(initiative.length, 1)
+  assert.notEqual(epic[0].id, initiative[0].id)
+})

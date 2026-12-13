@@ -407,6 +407,13 @@ window.__ModuleLoader__.load({
         openList = null
         const text = value.trim()
         const quoted = text.startsWith("'") || text.startsWith('"')
+        // An inline array -- `covers: [E01-REQ-08, E01-REQ-09]` -- is a list, not a
+        // scalar. Reading it as a string loses the whole list.
+        if (!quoted && text.startsWith('[') && text.endsWith(']')) {
+          const inner = text.slice(1, -1).trim()
+          data.set(key, inner === '' ? [] : inner.split(',').map((item) => scalar(item.trim())))
+          continue
+        }
         data.set(key, quoted ? scalar(text) : bare(text))
       }
 
@@ -428,6 +435,25 @@ window.__ModuleLoader__.load({
     function stringOf(data, key) {
       const value = data.get(key)
       return typeof value === 'string' && value.trim() !== '' ? value.trim() : null
+    }
+
+    /**
+     * Read an identifier, whether the store quoted it or not.
+     *
+     * `id: 2` and `ticket: 2` are written unquoted, so YAML-parsing turns them into
+     * the number 2 while every index entry's id is the string "2". Comparing those
+     * with `===` never matches, and the failure is silent: leaves lose their ids and
+     * plans stop being recognised as plans at all.
+     *
+     * @param {Map<string, *>} data - from {@link readFrontmatter}.
+     * @param {string} key - the key to read.
+     * @returns {string|null} the identifier as a string, or null.
+     */
+    function idOf(data, key) {
+      const value = data.get(key)
+      if (typeof value === 'string') return value.trim() === '' ? null : value.trim()
+      if (typeof value === 'number' && Number.isFinite(value)) return String(value)
+      return null
     }
 
     /**
@@ -638,7 +664,7 @@ window.__ModuleLoader__.load({
       const { data } = readFrontmatter(text)
       return {
         path,
-        id: stringOf(data, 'id'),
+        id: idOf(data, 'id'),
         type: stringOf(data, 'type'),
         title: stringOf(data, 'title'),
         // an absent status is the empty string, which the store maps to backlog
@@ -661,7 +687,7 @@ window.__ModuleLoader__.load({
       const { data } = readFrontmatter(text)
       const type = stringOf(data, 'type')
       if (type !== null && LEAF_TYPES.has(type)) return 'leaf'
-      if (stringOf(data, 'ticket') !== null) return 'plan'
+      if (idOf(data, 'ticket') !== null) return 'plan'
       return 'other'
     }
 
@@ -682,7 +708,7 @@ window.__ModuleLoader__.load({
         totalPatches: (body.match(/\[Review\]\[Patch\]/g) ?? []).length,
         title: stringOf(data, 'title'),
         type: stringOf(data, 'type'),
-        ticket: stringOf(data, 'ticket'),
+        ticket: idOf(data, 'ticket'),
         status: stringOf(data, 'status') ?? '',
         blockedReason: stringOf(data, 'blocked_reason'),
         baseline: stringOf(data, 'baseline_commit'),
@@ -865,8 +891,16 @@ window.__ModuleLoader__.load({
      * @module dsh-plugin-bmad-sprint-board/requirements
      */
 
-    /** A requirement bullet, with its optional source note. */
-    const REQUIREMENT = /^[-*][ \t]+(R\d+)\b[ \t]*(?:\(([^)]*)\))?[ \t]*:?[ \t]*(.*)$/
+    /**
+     * A requirement bullet, in either shape the store writes.
+     *
+     * An initiative still writes `- R1 (source): text`. An epic -- where stable v7
+     * puts requirements, so each one can be refined with the epic -- writes
+     * `- **E01-REQ-01 -- Title:** text` instead. The id, the optional name, and the
+     * sentence are the three things both carry.
+     */
+    const BOLD = /^[-*][ \t]+\*\*([A-Za-z0-9][A-Za-z0-9-]*)[ \t]*[\u2014\u2013-][ \t]*(.+?):\*\*[ \t]*(.*)$/
+    const PLAIN = /^[-*][ \t]+(R\d+)\b[ \t]*(?:\(([^)]*)\))?[ \t]*:?[ \t]*(.*)$/
     /** The section that holds them. */
     const REQUIREMENTS_SECTION = /^##[ \t]+Requirements[ \t]*$/
     /** Any other heading ends it. */
@@ -896,9 +930,16 @@ window.__ModuleLoader__.load({
           inside = false
           continue
         }
-        const match = REQUIREMENT.exec(line.trim())
-        if (match === null) continue
-        const [, id, source, body] = match
+        const text = line.trim()
+        const bold = BOLD.exec(text)
+        if (bold !== null) {
+          const [, id, name, body] = bold
+          found.push({ id, source: name.trim(), text: body.trim() })
+          continue
+        }
+        const plain = PLAIN.exec(text)
+        if (plain === null) continue
+        const [, id, source, body] = plain
         found.push({ id, source: (source ?? '').trim(), text: body.trim() })
       }
       return found
@@ -1251,7 +1292,10 @@ window.__ModuleLoader__.load({
     function buildInitiative({ slug, dir, ticket, deferred, ux, epics, unreadable = 0 }) {
       const own = readInitiativeTicket(ticket)
       const ledger = parseDeferred(deferred)
-      const requirements = parseRequirements(ticket)
+      // Stable v7 writes an initiative's requirements in its epics, each refined
+      // with its own; older initiatives still declare them at the top. Both are
+      // read, and an epic's own bullets are what its tickets' `covers` name.
+      const requirements = [...parseRequirements(ticket)]
       const built = epics.map((epic) => {
         const header = readEpicTicket(epic.ticket)
         const entries = readStoryIndex(epic.storyIndex)
@@ -1366,6 +1410,17 @@ window.__ModuleLoader__.load({
           total += 1
           if (ticket.status === 'unknown') unknown += 1
           byStatus.set(ticket.status, (byStatus.get(ticket.status) ?? 0) + 1)
+        }
+      }
+
+      // Every epic's requirements join the initiative's, deduplicated by id: an id is
+      // globally unique, and the same one declared twice is one requirement.
+      const seenRequirement = new Set(requirements.map((requirement) => requirement.id))
+      for (const epic of epics) {
+        for (const requirement of parseRequirements(epic.ticket ?? null)) {
+          if (seenRequirement.has(requirement.id)) continue
+          seenRequirement.add(requirement.id)
+          requirements.push({ ...requirement, epic: epic.slug })
         }
       }
 
@@ -2122,6 +2177,32 @@ window.__ModuleLoader__.load({
         background: var(--dsw-alias-bg-secondary);
         border: 1px solid var(--dsw-alias-border-secondary);
       }
+      .bmad-sb-signal {
+        display: flex;
+        gap: 18px;
+        margin: -4px 0 10px;
+      }
+      .bmad-sb-signalitem {
+        display: inline-flex;
+        align-items: baseline;
+        gap: 6px;
+      }
+      .bmad-sb-signalnum {
+        font-size: 18px;
+        font-weight: 600;
+        line-height: 1;
+        color: var(--dsw-alias-label-primary);
+        font-variant-numeric: tabular-nums;
+      }
+      .bmad-sb-signallabel {
+        font-size: 12px;
+        color: var(--dsw-alias-label-secondary);
+      }
+      .bmad-sb-footnote {
+        margin-top: 8px;
+        font-size: 11px;
+        opacity: 0.75;
+      }
       .bmad-sb-coverage {
         font-size: 12px;
         color: var(--dsw-alias-label-secondary);
@@ -2473,6 +2554,7 @@ line-height:16px;font-weight:700;white-space:nowrap;animation:bmad-sb-tip-in 140
      */
     const VIEW_LABELS = {
       status: 'viewStatus',
+      requirements: 'viewRequirements',
       epic: 'viewEpic',
       tickets: 'viewTickets',
       initiatives: 'viewInitiatives',

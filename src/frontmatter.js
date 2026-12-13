@@ -96,6 +96,13 @@ export function readFrontmatter(text) {
     openList = null
     const text = value.trim()
     const quoted = text.startsWith("'") || text.startsWith('"')
+    // An inline array -- `covers: [E01-REQ-08, E01-REQ-09]` -- is a list, not a
+    // scalar. Reading it as a string loses the whole list.
+    if (!quoted && text.startsWith('[') && text.endsWith(']')) {
+      const inner = text.slice(1, -1).trim()
+      data.set(key, inner === '' ? [] : inner.split(',').map((item) => scalar(item.trim())))
+      continue
+    }
     data.set(key, quoted ? scalar(text) : bare(text))
   }
 
@@ -117,6 +124,25 @@ export function readFrontmatter(text) {
 export function stringOf(data, key) {
   const value = data.get(key)
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : null
+}
+
+/**
+ * Read an identifier, whether the store quoted it or not.
+ *
+ * `id: 2` and `ticket: 2` are written unquoted, so YAML-parsing turns them into
+ * the number 2 while every index entry's id is the string "2". Comparing those
+ * with `===` never matches, and the failure is silent: leaves lose their ids and
+ * plans stop being recognised as plans at all.
+ *
+ * @param {Map<string, *>} data - from {@link readFrontmatter}.
+ * @param {string} key - the key to read.
+ * @returns {string|null} the identifier as a string, or null.
+ */
+export function idOf(data, key) {
+  const value = data.get(key)
+  if (typeof value === 'string') return value.trim() === '' ? null : value.trim()
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value)
+  return null
 }
 
 /**

@@ -17,8 +17,16 @@
  * @module dsh-plugin-bmad-sprint-board/requirements
  */
 
-/** A requirement bullet, with its optional source note. */
-const REQUIREMENT = /^[-*][ \t]+(R\d+)\b[ \t]*(?:\(([^)]*)\))?[ \t]*:?[ \t]*(.*)$/
+/**
+ * A requirement bullet, in either shape the store writes.
+ *
+ * An initiative still writes `- R1 (source): text`. An epic -- where stable v7
+ * puts requirements, so each one can be refined with the epic -- writes
+ * `- **E01-REQ-01 -- Title:** text` instead. The id, the optional name, and the
+ * sentence are the three things both carry.
+ */
+const BOLD = /^[-*][ \t]+\*\*([A-Za-z0-9][A-Za-z0-9-]*)[ \t]*[\u2014\u2013-][ \t]*(.+?):\*\*[ \t]*(.*)$/
+const PLAIN = /^[-*][ \t]+(R\d+)\b[ \t]*(?:\(([^)]*)\))?[ \t]*:?[ \t]*(.*)$/
 /** The section that holds them. */
 const REQUIREMENTS_SECTION = /^##[ \t]+Requirements[ \t]*$/
 /** Any other heading ends it. */
@@ -48,9 +56,16 @@ export function parseRequirements(text) {
       inside = false
       continue
     }
-    const match = REQUIREMENT.exec(line.trim())
-    if (match === null) continue
-    const [, id, source, body] = match
+    const text = line.trim()
+    const bold = BOLD.exec(text)
+    if (bold !== null) {
+      const [, id, name, body] = bold
+      found.push({ id, source: name.trim(), text: body.trim() })
+      continue
+    }
+    const plain = PLAIN.exec(text)
+    if (plain === null) continue
+    const [, id, source, body] = plain
     found.push({ id, source: (source ?? '').trim(), text: body.trim() })
   }
   return found

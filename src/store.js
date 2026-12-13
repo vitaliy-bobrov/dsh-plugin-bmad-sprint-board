@@ -18,7 +18,7 @@
  */
 
 import { parseToml } from './toml.js'
-import { listOf, readFrontmatter, stringOf } from './frontmatter.js'
+import { idOf, listOf, readFrontmatter, stringOf } from './frontmatter.js'
 
 /** The prefix every plan file shares. */
 export const PLAN_SUFFIX = '-plan.md'
@@ -105,7 +105,7 @@ export function readLeaf(text, path) {
   const { data } = readFrontmatter(text)
   return {
     path,
-    id: stringOf(data, 'id'),
+    id: idOf(data, 'id'),
     type: stringOf(data, 'type'),
     title: stringOf(data, 'title'),
     // an absent status is the empty string, which the store maps to backlog
@@ -128,7 +128,7 @@ export function classify(text) {
   const { data } = readFrontmatter(text)
   const type = stringOf(data, 'type')
   if (type !== null && LEAF_TYPES.has(type)) return 'leaf'
-  if (stringOf(data, 'ticket') !== null) return 'plan'
+  if (idOf(data, 'ticket') !== null) return 'plan'
   return 'other'
 }
 
@@ -149,7 +149,7 @@ export function readPlan(text, path) {
     totalPatches: (body.match(/\[Review\]\[Patch\]/g) ?? []).length,
     title: stringOf(data, 'title'),
     type: stringOf(data, 'type'),
-    ticket: stringOf(data, 'ticket'),
+    ticket: idOf(data, 'ticket'),
     status: stringOf(data, 'status') ?? '',
     blockedReason: stringOf(data, 'blocked_reason'),
     baseline: stringOf(data, 'baseline_commit'),

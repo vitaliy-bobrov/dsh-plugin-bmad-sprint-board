@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
-import { listOf, readFrontmatter, stringOf } from './frontmatter.js'
+import { idOf, listOf, readFrontmatter, stringOf } from './frontmatter.js'
 
 const REPO = '/root/drunk-beaver-storefront'
 const INITIATIVE = `${REPO}/_bmad-output/initiative-tools/initiative-tools.md`
@@ -80,4 +80,24 @@ test('real workspace: an initiative and an epic both declare a status', { skip: 
     assert.ok(stringOf(ticket, 'title') !== null, 'every container declares a title')
   }
   assert.equal(stringOf(epic, 'parent'), 'initiative-tools')
+})
+
+test('an id written unquoted is still an id', () => {
+  // The store writes `id: 2` and `ticket: 2` without quotes, so they parse as
+  // numbers while every index entry's id is the string "2". Comparing those
+  // never matches, and the failure is silent: leaves lose their ids and plans
+  // stop being recognised as plans.
+  const { data } = readFrontmatter('---\nid: 2\nticket: 2\ntype: story\n---\n')
+  assert.equal(idOf(data, 'id'), '2')
+  assert.equal(idOf(data, 'ticket'), '2')
+  assert.equal(idOf(data, 'type'), 'story')
+  assert.equal(idOf(data, 'absent'), null)
+})
+
+test('an inline array is a list, not a string', () => {
+  // `covers: [E01-REQ-08, E01-REQ-09]` written on one line lost the whole list
+  // when it was read as a scalar.
+  const { data } = readFrontmatter('---\ncovers: [E01-REQ-08, E01-REQ-09]\nempty: []\n---\n')
+  assert.deepEqual(listOf(data, 'covers'), ['E01-REQ-08', 'E01-REQ-09'])
+  assert.deepEqual(listOf(data, 'empty'), [])
 })

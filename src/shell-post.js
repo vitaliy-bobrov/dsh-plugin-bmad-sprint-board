@@ -11,6 +11,32 @@
         background: var(--dsw-alias-bg-secondary);
         border: 1px solid var(--dsw-alias-border-secondary);
       }
+      .bmad-sb-signal {
+        display: flex;
+        gap: 18px;
+        margin: -4px 0 10px;
+      }
+      .bmad-sb-signalitem {
+        display: inline-flex;
+        align-items: baseline;
+        gap: 6px;
+      }
+      .bmad-sb-signalnum {
+        font-size: 18px;
+        font-weight: 600;
+        line-height: 1;
+        color: var(--dsw-alias-label-primary);
+        font-variant-numeric: tabular-nums;
+      }
+      .bmad-sb-signallabel {
+        font-size: 12px;
+        color: var(--dsw-alias-label-secondary);
+      }
+      .bmad-sb-footnote {
+        margin-top: 8px;
+        font-size: 11px;
+        opacity: 0.75;
+      }
       .bmad-sb-coverage {
         font-size: 12px;
         color: var(--dsw-alias-label-secondary);
@@ -362,6 +388,7 @@ line-height:16px;font-weight:700;white-space:nowrap;animation:bmad-sb-tip-in 140
      */
     const VIEW_LABELS = {
       status: 'viewStatus',
+      requirements: 'viewRequirements',
       epic: 'viewEpic',
       tickets: 'viewTickets',
       initiatives: 'viewInitiatives',
